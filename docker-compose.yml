@@ -1,0 +1,60 @@
+# docker-compose.yml — TLS etcd + mitmproxy gRPC 분석 실습 환경
+#
+# 흐름:
+#   etcdctl ──https://etcd.local:9000──▶ mitmweb ──https://etcd-lab:2379──▶ etcd-lab
+#                                         (proxy)         (TLS, --ssl-insecure)
+#
+# 클라이언트 호출 예:
+#   etcdctl --endpoints=https://etcd.local:9000 --cacert=./certs/ca.crt put k v
+#
+# mitmweb UI: http://127.0.0.1:8081
+
+services:
+  etcd-lab:
+    image: quay.io/coreos/etcd:v3.5.10
+    container_name: etcd-lab
+    volumes:
+      - ./certs:/etc/etcd/certs:ro
+    command:
+      - /usr/local/bin/etcd
+      - --name=etcd0
+      - --listen-client-urls=https://0.0.0.0:2379
+      - --advertise-client-urls=https://etcd.local:2379
+      - --cert-file=/etc/etcd/certs/server.crt
+      - --key-file=/etc/etcd/certs/server.key
+      - --client-cert-auth=false
+    ports:
+      - "2379:2379"
+    networks:
+      - etcd-lab-net
+    restart: unless-stopped
+
+  mitmweb:
+    image: mitmproxy/mitmproxy:latest
+    container_name: mitmweb
+    volumes:
+      - ./certs:/certs:ro
+    command:
+      - mitmweb
+      - --mode=reverse:https://etcd-lab:2379
+      - --listen-port=9000
+      - --web-host=0.0.0.0
+      - --web-port=8081
+      - --ssl-insecure
+      - --certs=*=/certs/server.pem
+      - --no-web-open-browser
+      - --set=block_global=false
+      - --set=web_password=labpass
+    ports:
+      - "9000:9000"
+      - "8081:8081"
+    depends_on:
+      - etcd-lab
+    networks:
+      - etcd-lab-net
+    tty: true
+    restart: unless-stopped
+
+networks:
+  etcd-lab-net:
+    driver: bridge
